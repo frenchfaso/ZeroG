@@ -16,3 +16,9 @@ fetch loader 'https://archive.ubuntu.com/ubuntu/pool/multiverse/r/rpiboot/rpiboo
 fetch pi "$repo/l/linux/linux-image-6.18.65+rpt-rpi-v6_6.18.65-1+rpt1_armhf.deb" 89f31d38863e1c9cfde3d33036bc679e4f985a399ee7124b96ac1535ba7b292c
 fetch fw "$repo/f/firmware-nonfree/firmware-brcm80211_20260519-1~bpo13+1+rpt4_all.deb" 45fd359a0783d476eaeb863ffeed6ba4cc701d77a8aea9afeaab7517cc6f42f0
 fetch source "$repo/l/linux/linux-source-6.18_6.18.65-1+rpt1_all.deb" 767d1e694c83ff7638734e52697d08b85efc32fb97d1c9a6c36143f73444c0bd
+musl=musl-1.2.6.tar.gz
+if [[ ! -s .build/downloads/$musl ]]; then
+    curl -fsSL --retry 3 "https://sources.buildroot.net/musl/$musl" -o ".build/downloads/$musl.tmp"
+    mv ".build/downloads/$musl.tmp" ".build/downloads/$musl"
+fi
+echo "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a  .build/downloads/$musl" | sha256sum -c

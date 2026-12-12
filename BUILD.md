@@ -9,7 +9,8 @@ Allow several GB for the toolchain and kernel tree.
 sha256sum -c ZeroG.img.gz.sha256
 ```
 
-The build verifies the pinned downloads, then compiles offline. It runs
+The build verifies the pinned downloads, then compiles Linux and static
+musl offline. The output is an 8 MiB disk image compressed with gzip. It runs
 ARM userspace tests and checks the FAT filesystem, partition layout and
 boot marker. The optional `test` argument also boots the kernel and initramfs
 in QEMU. No build step writes a physical drive.
@@ -40,11 +41,21 @@ support with the Cypress image.
 
 ## Release sources
 
-Use the tag matching your image. For this tree, a cached kernel source
-package goes in `.build/downloads/source.deb`. The build verifies the hash.
-The firmware package provides the original board text file. To relink
-against a modified glibc, install its ARM EABI development files in the
-build container and rebuild. See [NOTICE.txt](NOTICE.txt) for licenses.
+Use the tag matching your image. The build downloads and checks all
+dependencies automatically. To use the archived Linux 6.18.65+rpt1 source
+from [v0.1.1](https://github.com/frenchfaso/ZeroG/releases/tag/v0.1.1),
+download the kernel parts and assemble them in an empty directory.
+
+```sh
+gh release download v0.1.1 -R frenchfaso/ZeroG -p 'linux-source-6.18.deb.part-*' -p SHA256SUMS
+cat linux-source-6.18.deb.part-* > linux-source-6.18.deb
+grep '  linux-source-6.18.deb$' SHA256SUMS | sha256sum -c
+```
+
+Place the assembled file at `.build/downloads/source.deb` in your checkout.
+Use the current tag's `kernel/` directory for the configuration and patches.
+The musl source archive goes in `.build/downloads/musl-1.2.6.tar.gz`.
+See [NOTICE.txt](NOTICE.txt) for licenses.
 
 ## Host compatibility
 

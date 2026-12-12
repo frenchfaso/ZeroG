@@ -6,8 +6,6 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <stdint.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -57,7 +55,8 @@ static void *indicator(void *arg){
 static void check(int r,const char *where){
     if(r>=0)return;
     atomic_store(&state,FAILED);
-    perror(where);
+    (void)write(2,where,strlen(where));
+    (void)write(2," failed\n",8);
     for(;;)pause();
 }
 // Empty second interface reserves the legacy SCO slot expected by btusb.
@@ -203,14 +202,24 @@ static int firmware_card(const char *path){
     return !memcmp(sector,"ZERG-SD-BOOT-v1",15) &&
            sector[510]==0x55 && sector[511]==0xaa;
 }
+// Avoid stdio and formatted input on the card polling path.
+static uint64_t diskseq(void){
+    char buf[24];
+    int fd=open("/sys/block/mmcblk0/diskseq",O_RDONLY);
+    if(fd<0)return 0;
+    ssize_t len=read(fd,buf,sizeof buf);
+    close(fd);
+    uint64_t seq=0;
+    for(ssize_t i=0;i<len && buf[i]>='0' && buf[i]<='9';i++)
+        seq=seq*10+(buf[i]-'0');
+    return seq;
+}
 static void cards(void){
     // diskseq changes even if the same card is removed and reinserted.
     // Leave an ejected medium offline until physical reinsertion.
     unsigned long long current=0,hidden=0;
     for(;;){
-        unsigned long long seq=0;
-        FILE *f=fopen("/sys/block/mmcblk0/diskseq","r");
-        if(f){if(fscanf(f,"%llu",&seq)!=1)seq=0;fclose(f);}
+        uint64_t seq=diskseq();
         if(hidden && hidden==seq){usleep(200000);continue;}
         hidden=0;
         if(current!=seq){
@@ -263,7 +272,6 @@ int main(int argc,char **argv){
     check(put(LUN "/removable","1"),"removable");
     check(put(LUN "/ro","0"),"writable");
     put(LUN "/inquiry_string","ZeroG   ZeroG SD        1.00");
-    hci=radio();
     // Wi-Fi needs interface zero for the driver's initial DL_GETVER.
     // The following two interfaces belong to Bluetooth, then storage.
     int wlan=wifi_prepare();
@@ -279,13 +287,16 @@ int main(int argc,char **argv){
         check(put(G "/bDeviceClass","0"),"preload class");
         put(G "/strings/0x409/product","ZeroG starting");
         check(bind_usb(),"preload");
-        usleep(1600000);
+        // Start Bluetooth while the host loads the WLAN driver. Wait for
+        // actual USB configuration before allowing time for module loading.
+        hci=radio();
+        wifi_preload();
         check(put(G "/UDC","\n"),"preload disconnect");
         usleep(350000);
         check(put(G "/bDeviceClass","0xef"),"composite class");
         check(put(G "/bDeviceSubClass","2"),"composite subclass");
         check(put(G "/bDeviceProtocol","1"),"composite protocol");
-    }
+    }else hci=radio();
     int bt=hci>=0 && functionfs()==0;
     if(!wlan)put(G "/strings/0x409/product",bt?"ZeroG WiFi + Bluetooth + SD":"ZeroG WiFi + SD");
     else if(bt)put(G "/strings/0x409/product",wlan==-1?"ZeroG BT + SD (radio offline)":"ZeroG BT + SD (WiFi FFS error)");

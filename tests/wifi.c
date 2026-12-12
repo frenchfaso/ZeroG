@@ -33,6 +33,12 @@ int main(void)
     assert(wifi_selftest()==0);
     assert(socketpair(AF_UNIX,SOCK_SEQPACKET,0,p)==0);
     ep0=p[0];
+    struct usb_functionfs_event event={.type=FUNCTIONFS_BIND};
+    assert(write(p[1],&event,sizeof event)==sizeof event);
+    event.type=FUNCTIONFS_ENABLE;
+    assert(write(p[1],&event,sizeof event)==sizeof event);
+    wifi_preload();
+    assert(recv(p[0],in,sizeof in,MSG_DONTWAIT)<0 && errno==EAGAIN);
     assert(pthread_create(&t,NULL,commands,NULL)==0);
     for(int q=5;q<=8;q+=3){
         setup(p[1],0xc1,q,24);

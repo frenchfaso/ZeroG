@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <poll.h>
 #include <errno.h>
 #include "wifi.h"
 #include "../kernel/zerg_io.h"
@@ -130,6 +131,21 @@ int wifi_prepare(void){
     epout=open("/wifi/ep2",O_RDWR);
     if(epin<0||epout<0)return -4;
     return symlink(G "/functions/ffs.wlan",G "/configs/c.1/wlan");
+}
+void wifi_preload(void){
+    // The first enumeration has no active driver. Only consume its events.
+    struct pollfd p={.fd=ep0,.events=POLLIN};
+    for(int i=0;i<32;i++){
+        struct usb_functionfs_event event;
+        int ready=poll(&p,1,50);
+        if(!ready)continue;
+        if(ready<0 || !(p.revents&POLLIN) ||
+           read(ep0,&event,sizeof event)!=sizeof event)break;
+        if(event.type==FUNCTIONFS_ENABLE)break;
+    }
+    // Configuration precedes host driver loading. Keep a grace period for
+    // cold hosts where brcmfmac and brcmfmac-wcc aren't loaded yet.
+    usleep(800000);
 }
 int wifi_start(void){
     pthread_t t;
