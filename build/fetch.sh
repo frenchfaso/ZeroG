@@ -22,3 +22,9 @@ if [[ ! -s .build/downloads/$musl ]]; then
     mv ".build/downloads/$musl.tmp" ".build/downloads/$musl"
 fi
 echo "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a  .build/downloads/$musl" | sha256sum -c
+br=buildroot-2026.11.tar.xz
+if [[ ! -s /br/$br ]]; then
+    curl -fsSL --retry 3 "https://buildroot.org/downloads/$br" -o "/br/$br.tmp"
+    mv "/br/$br.tmp" "/br/$br"
+fi
+echo "55ca95e9c864403ebd87e346110a68d8c079644e9922cd886872674e4797d616  /br/$br" | sha256sum -c

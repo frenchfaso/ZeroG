@@ -100,6 +100,16 @@ static int functionfs(void){
     if(evt<0||tx<0||rx<0)return -1;
     return symlink(G "/functions/ffs.bt",G "/configs/c.1/bt");
 }
+static struct timespec after_ms(long ms){
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    t.tv_nsec+=ms*1000000L;
+    if(t.tv_nsec>=1000000000L){t.tv_nsec-=1000000000L;t.tv_sec++;}
+    return t;
+}
+static void wait_until(struct timespec t){
+    while(clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&t,NULL)==EINTR){}
+}
 static int radio(void){
     struct hci_addr addr={AF_BLUETOOTH,0,HCI_USER};
     for(int n=0;n<100;n++){
@@ -287,15 +297,24 @@ int main(int argc,char **argv){
         check(put(G "/bDeviceClass","0"),"preload class");
         put(G "/strings/0x409/product","ZeroG starting");
         check(bind_usb(),"preload");
-        // Start Bluetooth while the host loads the WLAN driver. Wait for
-        // actual USB configuration before allowing time for module loading.
-        hci=radio();
         wifi_preload();
+        // Start the radios while Linux is loading the host driver.
+        struct timespec deadline=after_ms(450);
+        hci=radio();
+        wlan=wifi_radio();
+        wait_until(deadline);
         check(put(G "/UDC","\n"),"preload disconnect");
-        usleep(350000);
-        check(put(G "/bDeviceClass","0xef"),"composite class");
-        check(put(G "/bDeviceSubClass","2"),"composite subclass");
-        check(put(G "/bDeviceProtocol","1"),"composite protocol");
+        struct timespec reconnect=after_ms(200);
+        if(!wlan){
+            check(put(G "/bDeviceClass","0xef"),"composite class");
+            check(put(G "/bDeviceSubClass","2"),"composite subclass");
+            check(put(G "/bDeviceProtocol","1"),"composite protocol");
+        }else{
+            check(unlink(G "/configs/c.1/wlan"),"unlink WLAN");
+            check(put(G "/idVendor","0x1d6b"),"fallback VID");
+            check(put(G "/idProduct","0x0104"),"fallback PID");
+        }
+        wait_until(reconnect);
     }else hci=radio();
     int bt=hci>=0 && functionfs()==0;
     if(!wlan)put(G "/strings/0x409/product",bt?"ZeroG WiFi + Bluetooth + SD":"ZeroG WiFi + SD");

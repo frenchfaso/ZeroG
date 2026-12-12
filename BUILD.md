@@ -2,18 +2,22 @@
 
 Use x86-64 Linux, rootless Podman and wireless-regdb with both
 `regulatory.db` and `regulatory.db.p7s` under `/lib/firmware`.
-Allow several GB for the toolchain and kernel tree.
+Allow about 10 GB for the container, downloads and build cache.
 
 ```sh
 ./build.sh test
 sha256sum -c ZeroG.img.gz.sha256
 ```
 
-The build verifies the pinned downloads, then compiles Linux and static
-musl offline. The output is an 8 MiB disk image compressed with gzip. It runs
+Buildroot 2026.11 runs inside Podman. The first build downloads the Bootlin
+ARMv6 musl toolchain and host tools. Buildroot uses the patched Raspberry Pi
+Linux 6.18.65 tree and builds a minimal initramfs with a static C program
+as PID 1. The cache lives in `.build/`.
+
+The output is an 8 MiB disk image compressed with gzip. Each build runs
 ARM userspace tests and checks the FAT filesystem, partition layout and
 boot marker. The optional `test` argument also boots the kernel and initramfs
-in QEMU. No build step writes a physical drive.
+in QEMU up to storage initialization. No build step writes a physical drive.
 
 To test in RAM, connect one Zero W without a card and run `./boot.sh`
 after building. Your account needs USB access for rpiboot. Check the real
@@ -25,7 +29,7 @@ hardware with `lsusb -t`, `nmcli device`, `bluetoothctl list` and `lsblk`.
   and the Wi-Fi USB endpoints. The host manages network profiles.
 - `kernel/` contains the Linux configuration, patch and SDIO bridge.
   Broadcom BCDC commands and frames travel between the radio and the host.
-- `build/` contains the container, pinned downloads and image assembly.
+- `build/` contains the container, Buildroot config, rootfs and image scripts.
   Set both country codes in `image.sh` before building outside Italy.
 - `tests/` exercises USB commands and checks the emulated boot. QEMU cannot
   validate a radio link or the physical USB connection.
@@ -59,7 +63,9 @@ See [NOTICE.txt](NOTICE.txt) for licenses.
 
 ## Host compatibility
 
-Linux needs `brcmfmac`, `btusb` and `usb-storage`. ZeroG uses Broadcom's
+Linux needs `brcmfmac`, `btusb` and `usb-storage`. During startup ZeroG
+briefly reconnects so Linux can load the Wi-Fi driver and its
+`brcmfmac_wcc` plugin. ZeroG uses Broadcom's
 runtime USB ID `0a5c:0bdc` for driver matching. This ID belongs to Broadcom
 and is not assigned to ZeroG. The host may display a Broadcom product name.
 Bluetooth SCO audio is unsupported. A2DP, macOS and Windows are unverified.

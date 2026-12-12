@@ -106,13 +106,15 @@ static void *from_chip(void *unused){
     }
     return NULL;
 }
-int wifi_prepare(void){
+int wifi_radio(void){
     for(int i=0;i<100;i++){
         radio_fd=open("/dev/zerg-radio",O_RDWR);
         if(radio_fd>=0)break;
         usleep(30000);
     }
-    if(radio_fd<0)return -1;
+    return radio_fd<0 ? -1 : 0;
+}
+int wifi_prepare(void){
     if(mkdir(G "/functions/ffs.wlan",0755) ||
        mount("wlan","/wifi","functionfs",0,NULL))return -2;
     ep0=open("/wifi/ep0",O_RDWR);
@@ -143,9 +145,6 @@ void wifi_preload(void){
            read(ep0,&event,sizeof event)!=sizeof event)break;
         if(event.type==FUNCTIONFS_ENABLE)break;
     }
-    // Configuration precedes host driver loading. Keep a grace period for
-    // cold hosts where brcmfmac and brcmfmac-wcc aren't loaded yet.
-    usleep(800000);
 }
 int wifi_start(void){
     pthread_t t;

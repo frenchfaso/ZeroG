@@ -1,11 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 [[ -f /run/.containerenv ]] || exit 1
-export ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- KBUILD_BUILD_USER=zerg KBUILD_BUILD_HOST=podman
-export KBUILD_BUILD_TIMESTAMP='2026-12-12 00:00:00 UTC'
-export KBUILD_BUILD_VERSION=1
 base=$PWD/.build
-obj=$base/obj
 # Extract a fresh kernel tree only when the pinned source or patch changes.
 key=$(sha256sum "$base/downloads/source.deb" kernel/zerog.patch | sha256sum | cut -c1-16)
 linux="$base/linux-$key"
@@ -20,46 +16,14 @@ driver=$linux/drivers/net/wireless/broadcom/brcm80211/brcmfmac
 for h in kernel/zerg*.h; do
     cmp -s "$h" "$driver/${h##*/}" || cp "$h" "$driver/"
 done
-make -C "$linux" O="$obj" KCONFIG_ALLCONFIG="$PWD/kernel/defconfig" allnoconfig
-make -C "$linux" O="$obj" -j"$(nproc)" zImage > "$base/make.log" 2>&1 || { tail -30 "$base/make.log"; exit 1; }
-while read -r option; do
-  case "$option" in
-    *=y) grep -Fxq "$option" "$obj/.config" || { echo "Missing $option"; exit 1; } ;;
-    *=n) grep -Fxq "# ${option%=n} is not set" "$obj/.config" || exit 1 ;;
-  esac
-done < kernel/defconfig
 
-# Extract firmware and keep development tools out of the SD image.
 for pkg in raspi pi bluez fw loader; do
     dpkg-deb -x "$base/downloads/$pkg.deb" "/tmp/$pkg"
 done
 install -m 755 /tmp/loader/usr/bin/rpiboot "$base/rpiboot"
 dt=/tmp/pi/usr/lib/modules/6.18.65+rpt-rpi-v6/dtb
-r=$(mktemp -d)
+r=/tmp/root
 mkdir -p "$r"/{dev,proc,sys,config,ffs,wifi,lib/firmware/brcm}
-# Build only static musl. Keep the toolchain's glibc headers out of the search path.
-musl=$base/musl-1.2.6
-if [[ ! -f "$musl/installed" ]]; then
-    tar -xf "$base/downloads/musl-1.2.6.tar.gz" -C /tmp
-    (
-        cd /tmp/musl-1.2.6 || exit 1
-        CFLAGS="-march=armv6 -mfloat-abi=soft -Os -ffunction-sections -fdata-sections" \
-            ./configure --target=arm-linux-musleabi --prefix="$musl" \
-            --disable-shared --enable-wrapper=gcc --disable-optimize || exit 1
-        make -j"$(nproc)" install || exit 1
-        cp COPYRIGHT "$musl/COPYRIGHT" || exit 1
-        touch "$musl/installed"
-    ) > "$base/musl.log" 2>&1 || { tail -25 "$base/musl.log"; exit 1; }
-fi
-mkdir -p /tmp/uapi
-ln -s /usr/arm-linux-gnueabi/include/{linux,asm,asm-generic} /tmp/uapi/
-cc=(arm-linux-gnueabi-gcc -specs="$musl/lib/musl-gcc.specs" -idirafter /tmp/uapi
-    -march=armv6 -mfloat-abi=soft -Os -flto -ffunction-sections -fdata-sections
-    -Wl,--gc-sections,--build-id=none -static -pthread -s -Wall -Wextra -Werror)
-"${cc[@]}" src/main.c src/wifi.c -o "$r/init"
-qemu-arm -cpu arm1176 "$r/init" --test
-"${cc[@]}" tests/wifi.c -o /tmp/wifi-test
-qemu-arm -cpu arm1176 /tmp/wifi-test
 cp "$(find /tmp/bluez -name BCM43430A1.hcd -print -quit)" "$r/lib/firmware/brcm/"
 fw="/tmp/fw/usr/lib/firmware/brcm"
 # Use the Cypress firmware and CLM pair for the original CYW43430.
@@ -72,6 +36,28 @@ sed -i 's/^ccode=ALL$/ccode=IT/' "$nvram"
 [[ $(grep '^ccode=' "$nvram") == ccode=IT ]]
 cp "$r/lib/firmware/brcm/brcmfmac43430-sdio.txt" "$r/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-w.txt"
 cp "$base"/regulatory.db* "$r/lib/firmware/"
+
+# Use the patched Pi tree and the external toolchain selected by Buildroot.
+br=/br/buildroot-2026.11
+[[ -d "$br" ]] || tar -xf "$br.tar.xz" -C /br
+mkdir -p /br/out
+echo "LINUX_OVERRIDE_SRCDIR = $linux" > /br/out/local.mk
+buildroot() { make -C "$br" O=/br/out "$@"; }
+buildroot BR2_DEFCONFIG=/work/build/buildroot.config defconfig
+buildroot toolchain
+make -C "$linux" O=/br/config ARCH=arm CROSS_COMPILE=/br/out/host/bin/arm-linux- \
+    KCONFIG_ALLCONFIG=/work/kernel/defconfig allnoconfig
+cp /br/config/.config /br/kconfig
+buildroot linux-reconfigure
+buildroot
+obj=/br/out/build/linux-custom
+while read -r option; do
+  case "$option" in
+    *=y|*=[0-9]*) grep -Fxq "$option" "$obj/.config" || { echo "Missing $option"; exit 1; } ;;
+    *=n) grep -Fxq "# ${option%=n} is not set" "$obj/.config" || exit 1 ;;
+  esac
+done < kernel/defconfig
+
 usb=$(mktemp -d)
 mkdir -p "$usb/overlays"
 cp "$dt/bcm2708-rpi-zero-w.dtb" "$usb/"
@@ -79,7 +65,7 @@ cp "$dt/overlays/dwc2.dtbo" "$usb/overlays/"
 cp "$(find /tmp/raspi -name start_cd.elf -print -quit)" "$usb/start.elf"
 cp "$(find /tmp/raspi -name fixup_cd.dat -print -quit)" "$usb/fixup.dat"
 cp /tmp/loader/usr/share/rpiboot/msd/bootcode.bin "$usb/"
-cp "$obj/arch/arm/boot/zImage" "$usb/kernel.img"
+cp /br/out/images/zImage "$usb/kernel.img"
 cat > "$usb/config.txt" <<'END'
 arm_64bit=0
 gpu_mem=16
@@ -93,11 +79,11 @@ dtoverlay=dwc2,dr_mode=peripheral
 initramfs init.gz followkernel
 END
 echo 'quiet loglevel=3 rdinit=/init rootfstype=ramfs cfg80211.ieee80211_regdom=IT' > "$usb/cmdline.txt"
-(cd "$r" && find . -exec touch -d @1797033600 {} + && find . -print0 | sort -z | cpio --reproducible --null -o -H newc --owner=0:0) | gzip -n -9 > "$usb/init.gz"
+cp /br/out/images/rootfs.cpio.gz "$usb/init.gz"
 sd=$(mktemp -d)
 cp -r "$usb/." "$sd/"
 cp NOTICE.txt "$sd/NOTICE.txt"
-cp "$musl/COPYRIGHT" "$sd/MUSL.txt"
+tar -xOf "$base/downloads/musl-1.2.6.tar.gz" musl-1.2.6/COPYRIGHT > "$sd/MUSL.txt"
 cp LICENSE "$sd/GPL-2.txt"
 cp "$(find /tmp/raspi -name bootcode.bin -print -quit)" "$sd/"
 img=$base/ZeroG.img
@@ -113,8 +99,8 @@ printf 'label: dos\nlabel-id: 0x5a455247\nstart=2048,size=14336,type=0e,bootable
 printf 'ZERG-SD-BOOT-v1' | dd of="$img" conv=notrunc status=none
 dd if="$fat" of="$img" bs=1M seek=1 conv=notrunc status=none
 sfdisk --verify "$img"
-qemu-arm -cpu arm1176 "$r/init" --check-boot-card "$img"
-if qemu-arm -cpu arm1176 "$r/init" --check-boot-card "$fat"; then exit 1; fi
+qemu-arm -cpu arm1176 /br/out/target/init --check-boot-card "$img"
+if qemu-arm -cpu arm1176 /br/out/target/init --check-boot-card "$fat"; then exit 1; fi
 verify=$(mktemp -d)
 mcopy -s -i "$img@@1M" '::*' "$verify/"
 diff -qr "$sd" "$verify"

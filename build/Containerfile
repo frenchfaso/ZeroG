@@ -1,7 +1,8 @@
 FROM docker.io/library/debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    bc bison build-essential ca-certificates cpio curl device-tree-compiler \
-    dosfstools fdisk flex gcc-arm-linux-gnueabi gzip libc6-dev-armel-cross \
-    libelf-dev libssl-dev lz4 mtools qemu-system-arm qemu-user xz-utils zstd \
+    bc bison build-essential ca-certificates cpio curl debianutils \
+    device-tree-compiler dosfstools fdisk file flex gawk git gzip \
+    libelf-dev libncurses-dev libssl-dev mtools patch perl python3 \
+    qemu-system-arm qemu-user rsync unzip wget xz-utils zstd \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /work

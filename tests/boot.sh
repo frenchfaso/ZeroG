@@ -13,4 +13,8 @@ tail -12 qemu.log
 [[ $status == 124 ]]
 grep -q 'Run /init as init process' qemu.log
 grep -q 'LUN: removable' qemu.log
+if grep -q 'preload failed' qemu.log; then
+    grep -q 'Controller does not support device mode' qemu.log
+    echo 'QEMU reached USB preload. Test peripheral mode on the physical Pi.'
+fi
 ! grep -Eq 'Internal error|Kernel panic|Unhandled fault|Oops:' qemu.log
