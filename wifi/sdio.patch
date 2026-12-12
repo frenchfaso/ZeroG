@@ -1,0 +1,82 @@
+--- a/sdio.c
++++ b/sdio.c
+@@ -330,6 +330,8 @@
+ #define MAX_KSO_ATTEMPTS (PMU_MAX_TRANSITION_DLY/KSO_WAIT_US)
+ #define BRCMF_SDIO_MAX_ACCESS_ERRORS	20
+ 
++static bool zg_online;
++static bool zg_packet(struct sk_buff *skb);
+ static void brcmf_sdio_firmware_callback(struct device *dev, int err,
+ 					 struct brcmf_fw_request *fwreq);
+ static struct brcmf_fw_request *
+@@ -1728,6 +1730,8 @@
+ 					   pfirst->len, pfirst->next,
+ 					   pfirst->prev);
+ 			skb_unlink(pfirst, &bus->glom);
++			if (zg_packet(pfirst))
++				continue;
+ 			if (brcmf_sdio_fromevntchan(&dptr[SDPCM_HWHDR_LEN]))
+ 				brcmf_rx_event(bus->sdiodev->dev, pfirst);
+ 			else
+@@ -2063,6 +2067,7 @@
+ 
+ 		if (pkt->len == 0)
+ 			brcmu_pkt_buf_free_skb(pkt);
++		else if (zg_packet(pkt)) { /* consumed by USB */ }
+ 		else if (rd->channel == SDPCM_EVENT_CHANNEL)
+ 			brcmf_rx_event(bus->sdiodev->dev, pkt);
+ 		else
+@@ -2339,6 +2344,10 @@
+ 		bus->tx_seq = (bus->tx_seq + pktq->qlen) % SDPCM_SEQ_WRAP;
+ 	skb_queue_walk_safe(pktq, pkt_next, tmp) {
+ 		__skb_unlink(pkt_next, pktq);
++		if (READ_ONCE(zg_online)) {
++			dev_kfree_skb_any(pkt_next);
++			continue;
++		}
+ 		brcmf_proto_bcdc_txcomplete(bus->sdiodev->dev, pkt_next,
+ 					    ret == 0);
+ 	}
+@@ -2404,7 +2413,7 @@
+ 	if ((bus->sdiodev->state == BRCMF_SDIOD_DATA) &&
+ 	    bus->txoff && (pktq_len(&bus->txq) < TXLOW)) {
+ 		bus->txoff = false;
+-		brcmf_proto_bcdc_txflowblock(bus->sdiodev->dev, false);
++		if (!READ_ONCE(zg_online)) brcmf_proto_bcdc_txflowblock(bus->sdiodev->dev, false);
+ 	}
+ 
+ 	return cnt;
+@@ -3034,7 +3043,7 @@
+ 
+ 	if (pktq_len(&bus->txq) >= TXHI) {
+ 		bus->txoff = true;
+-		brcmf_proto_bcdc_txflowblock(dev, true);
++		if (!READ_ONCE(zg_online)) brcmf_proto_bcdc_txflowblock(dev, true);
+ 	}
+ 	spin_unlock_bh(&bus->txq_lock);
+ 
+@@ -4406,6 +4415,8 @@
+ #define BRCMF_SDIO_FW_NVRAM	1
+ #define BRCMF_SDIO_FW_CLM	2
+ 
++#include "zerg_sdio.h"
++
+ static void brcmf_sdio_firmware_callback(struct device *dev, int err,
+ 					 struct brcmf_fw_request *fwreq)
+ {
+@@ -4603,6 +4614,7 @@
+ 		goto free;
+ 	}
+ 
++	zg_start(sdiod->dev);
+ 	/* Register for ULP events */
+ 	if (sdiod->func1->device == SDIO_DEVICE_ID_BROADCOM_CYPRESS_43012)
+ 		brcmf_fweh_register(bus_if->drvr, BRCMF_E_ULP,
+@@ -4796,6 +4808,7 @@
+ 		/* De-register interrupt handler */
+ 		brcmf_sdiod_intr_unregister(bus->sdiodev);
+ 
++		zg_stop(bus->sdiodev->dev);
+ 		brcmf_detach(bus->sdiodev->dev);
+ 		brcmf_free(bus->sdiodev->dev);
+ 

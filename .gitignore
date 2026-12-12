@@ -1,0 +1,6 @@
+/.local-tools/
+out/
+.build/
+/ZerG-*.tar.gz
+/*.img.gz
+/*.img.gz.sha256
