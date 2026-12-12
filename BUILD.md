@@ -1,51 +1,47 @@
 # Building ZeroG
 
-Use x86-64 Linux, rootless Podman, wireless-regdb (both `regulatory.db`
-and `regulatory.db.p7s` under `/lib/firmware`) and a few GB of free space.
-The first build downloads Raspberry Pi packages and a Debian container.
+Use x86-64 Linux, rootless Podman and wireless-regdb with both
+`regulatory.db` and `regulatory.db.p7s` under `/lib/firmware`.
+Allow several GB for the toolchain and kernel tree.
 
 ```sh
-./build.sh
+./build.sh test
 sha256sum -c ZeroG.img.gz.sha256
 ```
 
-The build produces a compressed 33 MiB disk image. It never writes a
-physical drive. ARM userspace tests run under QEMU, followed by FAT and
-partition checks. To smoke-test the kernel and initramfs without a Pi:
+The build verifies the pinned downloads, then compiles offline. It runs
+ARM userspace tests and checks the FAT filesystem, partition layout and
+boot marker. The optional `test` argument also boots the kernel and initramfs
+in QEMU. No build step writes a physical drive.
 
-```sh
-podman build -t localhost/zerg-test -f mini/Containerfile.test - < mini/Containerfile.test
-podman run --rm --network none -v "$PWD:/work" localhost/zerg-test bash mini/smoke.sh
-```
+To test in RAM, connect one Zero W without a card and run `./boot.sh`
+after building. Your account needs USB access for rpiboot. Check the real
+hardware with `lsusb -t`, `nmcli device`, `bluetoothctl list` and `lsblk`.
 
-QEMU cannot verify the physical radios or the USB connection. For a RAM
-test, connect exactly one original Zero W with an empty slot and run
-`./boot.sh` after building. Your account needs USB access for rpiboot.
-For normal use, flash the image and boot from microSD.
+## Where things live
 
-## How it works
+- `src/` runs as PID 1. It controls the LED, Bluetooth HCI, removable storage
+  and the Wi-Fi USB endpoints. The host manages network profiles.
+- `kernel/` contains the Linux configuration, patch and SDIO bridge.
+  Broadcom BCDC commands and frames travel between the radio and the host.
+- `build/` contains the container, pinned downloads and image assembly.
+  Set both country codes in `image.sh` before building outside Italy.
+- `tests/` exercises USB commands and checks the emulated boot. QEMU cannot
+  validate a radio link or the physical USB connection.
 
-The kernel patch in `wifi/` passes Broadcom BCDC commands and frames
-between the SDIO radio and `src/wifi.c`. Linux on the host handles Wi-Fi
-through brcmfmac. The Pi stores no network profiles. The C program in
-`src/zerg.c` also bridges Bluetooth HCI and manages the removable storage
-LUN. The boot card is identified by its MBR marker. Other cards are writable.
+## Wi-Fi firmware
 
-A brief first enumeration gives Linux time to load brcmfmac before its
-vendor module is requested. If probing stalls on a fresh host, check the
-kernel log for brcmfmac and brcmfmac-wcc. Verify the final interfaces with
-`lsusb -t`, `nmcli device`, `bluetoothctl list` and `lsblk`.
-
-For a different country, change both IT settings in `mini/package.sh`
-before building. Host regulatory rules still apply.
+The original Zero W uses [Cypress CYW43438](https://www.raspberrypi.com/news/raspberry-pi-zero-w-joins-family/).
+The driver reports BCM43430/1. This build pairs Cypress 7.45.98 with its
+CLM radio data. [Raspberry Pi switched the Zero W alias](https://github.com/RPi-Distro/firmware-nonfree/commit/3e54334)
+to Synaptics 7.45.96.s1 for WPA3. The public [package licenses](https://github.com/RPi-Distro/firmware-nonfree/blob/trixie/debian/copyright)
+restrict that binary to use with Synaptics chips. Do not assume WPA3
+support with the Cypress image.
 
 ## Release sources
 
-The release tag contains ZeroG and its build scripts. To use the accompanying
-kernel source package, place `linux-source-6.18.deb` at
-`.build/mini/source.deb` before building. The build verifies its SHA-256.
-The original board text file is also available in the release. The packaging
-script extracts it from the pinned firmware package and sets the country.
-For libc sources, unpack `glibc-source.tar.gz` and use
-`dpkg-source -x glibc_2.36-8.dsc`. To relink, install the replacement
-ARM EABI development library in the build container and run the build again.
+Use the tag matching your image. For this tree, a cached kernel source
+package goes in `.build/downloads/source.deb`. The build verifies the hash.
+The firmware package provides the original board text file. To relink
+against a modified glibc, install its ARM EABI development files in the
+build container and rebuild. See [NOTICE.txt](NOTICE.txt) for licenses.

@@ -4,7 +4,6 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -32,7 +31,6 @@ static int put(const char *path,const char *s){
     close(f);
     return ok?0:-1;
 }
-#include "trace.h"
 // The ACT GPIO on Zero W is active low. The LED class handles polarity.
 enum status { STARTING, CONFIGURED, STORAGE_ONLY, FAILED };
 static _Atomic int state=STARTING;
@@ -61,17 +59,6 @@ static void check(int r,const char *where){
     atomic_store(&state,FAILED);
     perror(where);
     for(;;)pause();
-}
-static void modules(void){
-    FILE *list=fopen("/modules","r");
-    char path[128];
-    if(!list)return;
-    while(fscanf(list,"%127s",path)==1){
-        int fd=open(path,O_RDONLY);
-        if(fd<0 || syscall(SYS_finit_module,fd,"",0)<0)perror(path);
-        close(fd);
-    }
-    fclose(list);
 }
 // Empty second interface reserves the legacy SCO slot expected by btusb.
 // No isochronous audio endpoints in this version.
@@ -141,10 +128,7 @@ static void *control(void *arg){
         if((q.bRequestType==0x20||q.bRequestType==0x21) && q.bRequest==0 &&
            !q.wValue && !q.wIndex && q.wLength>=3 && q.wLength<=258){
             int n=read(ctrl,buf+1,q.wLength);
-            int res=-1;
-            if(n==q.wLength && command(buf+1,n))res=send(hci,buf,n+1,0);
-            trace('C',buf[1]+256*buf[2],n,res);
-            (void)res;
+            if(n==q.wLength && command(buf+1,n))(void)send(hci,buf,n+1,0);
         }else if(q.bRequestType&0x80) (void)read(ctrl,buf,0);
         else (void)write(ctrl,buf,0);
     }
@@ -184,9 +168,7 @@ static void *transmit(void *arg){
         int n=recv(hci,b,sizeof b,0);
         if(n<=1){usleep(20000);continue;}
         if(b[0]==4||b[0]==2){
-            int res=write(b[0]==4?evt:tx,b+1,n-1);
-            if(b[0]==4)trace('E',b[1]==14&&n>=6?b[4]+256*b[5]:b[1],n-1,res);
-            (void)res;
+            (void)write(b[0]==4?evt:tx,b+1,n-1);
         }
     }
     return NULL;
@@ -265,7 +247,6 @@ int main(int argc,char **argv){
     pthread_t led;
     if(!pthread_create(&led,NULL,indicator,NULL))pthread_detach(led);
     check(mount("proc","/proc","proc",0,NULL),"proc");
-    modules();
     check(mount("configfs","/config","configfs",0,NULL),"configfs");
     check(mkdir(G,0755),"gadget");
     put(G "/idVendor","0x1d6b");
@@ -324,16 +305,13 @@ int main(int argc,char **argv){
     if(bound<0 && bt){
         check(unlink(G "/configs/c.1/bt"),"unlink bluetooth");
         bt=0;
-        put(G "/strings/0x409/product","ZerG SD (bind error)");
+        put(G "/strings/0x409/product","ZeroG SD (bind error)");
         bound=bind_usb();
     }
     check(bound,"bind USB");
     if(!wlan)check(wifi_start(),"WLAN threads");
     if(bt){
         pthread_t t;
-        #ifdef DIAGNOSTIC
-        pthread_create(&t,NULL,diagnose,NULL);
-#endif
         check(-pthread_create(&t,NULL,receive,NULL),"ACL RX");
         check(-pthread_create(&t,NULL,transmit,NULL),"HCI TX");
         check(-pthread_create(&t,NULL,control,NULL),"HCI control");

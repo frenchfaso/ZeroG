@@ -4,7 +4,7 @@
 #include <sys/ioctl.h>
 #include <assert.h>
 #include <stdio.h>
-#include "zerg_io.h"
+#include "../kernel/zerg_io.h"
 static int fake_ioctl(int fd, unsigned long op, void *arg);
 #define ioctl fake_ioctl
 #include "../src/wifi.c"

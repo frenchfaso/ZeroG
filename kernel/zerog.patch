@@ -1,5 +1,5 @@
---- a/sdio.c
-+++ b/sdio.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
 @@ -330,6 +330,8 @@
  #define MAX_KSO_ATTEMPTS (PMU_MAX_TRANSITION_DLY/KSO_WAIT_US)
  #define BRCMF_SDIO_MAX_ACCESS_ERRORS	20
@@ -80,3 +80,25 @@
  		brcmf_detach(bus->sdiodev->dev);
  		brcmf_free(bus->sdiodev->dev);
  
+--- a/include/linux/usb/composite.h
++++ b/include/linux/usb/composite.h
+@@ -47,7 +47,7 @@
+ #define USB_GADGET_DELAYED_STATUS       0x7fff	/* Impossibly large value */
+ 
+ /* big enough to hold our biggest descriptor */
+-#define USB_COMP_EP0_BUFSIZ	4096
++#define USB_COMP_EP0_BUFSIZ  8208
+ 
+ /* OS feature descriptor length <= 4kB */
+ #define USB_COMP_EP0_OS_DESC_BUFSIZ	4096
+--- a/drivers/usb/gadget/function/f_mass_storage.c
++++ b/drivers/usb/gadget/function/f_mass_storage.c
+@@ -205,7 +205,7 @@
+ #define FSG_DRIVER_DESC		"Mass Storage Function"
+ #define FSG_DRIVER_VERSION	"2009/09/11"
+ 
+-static const char fsg_string_interface[] = "Mass Storage";
++static const char fsg_string_interface[] = "ZeroG SD";
+ 
+ #include "storage_common.h"
+ #include "f_mass_storage.h"

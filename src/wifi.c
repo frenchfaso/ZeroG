@@ -12,7 +12,7 @@
 #include <pthread.h>
 #include <errno.h>
 #include "wifi.h"
-#include "../wifi/zerg_io.h"
+#include "../kernel/zerg_io.h"
 
 #define G "/config/usb_gadget/z"
 #define PACKED __attribute__((packed))

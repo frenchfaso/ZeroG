@@ -7,12 +7,12 @@ The original firmware binaries are distributed unmodified.
 Linux 6.18.65+rpt1, device tree and dwc2 overlay
 See linux-source-6.18.deb in the release for upstream sources and licenses.
 The ZeroG tag supplies the kernel configuration, patches and build scripts.
-wifi/compile.sh changes SDIO routing, the EP0 buffer and storage label.
+kernel/zerog.patch changes SDIO routing, the EP0 buffer and storage label.
 
 The /init program statically links GNU libc 2.36 (LGPL-2.1 or later).
 glibc-source.tar.gz includes the library sources, Debian packaging,
 cross-build scripts, copyright notices and LGPL text. Rebuild /init from
-src/ with mini/package.sh to relink with a modified ARM EABI libc.
+src/ with build/image.sh to relink with a modified ARM EABI libc.
 GCC runtime support is covered by the GCC Runtime Library Exception.
 
 Board configuration brcmfmac43430-sdio.txt (GPL-2.0)

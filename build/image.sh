@@ -1,24 +1,47 @@
 #!/bin/bash
 set -euo pipefail
 [[ -f /run/.containerenv ]] || exit 1
-d=.build/pi
-base=.build/wifi
+export ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- KBUILD_BUILD_USER=zerg KBUILD_BUILD_HOST=podman
+export KBUILD_BUILD_TIMESTAMP='2026-12-12 00:00:00 UTC'
+base=$PWD/.build
 obj=$base/obj
-(cd "$d" && sha256sum --quiet -c SHA256SUMS)
+# Extract a fresh kernel tree only when the pinned source or patch changes.
+key=$(sha256sum "$base/downloads/source.deb" kernel/zerog.patch | sha256sum | cut -c1-16)
+linux="$base/linux-$key"
+if [[ ! -f "$linux/.patched" ]]; then
+    dpkg-deb -x "$base/downloads/source.deb" /tmp/source
+    mkdir -p "$linux"
+    tar -xf /tmp/source/usr/src/linux-source-6.18.tar.xz --strip-components=1 -C "$linux"
+    patch -s -d "$linux" -p1 < kernel/zerog.patch
+    touch "$linux/.patched"
+fi
+driver=$linux/drivers/net/wireless/broadcom/brcm80211/brcmfmac
+for h in kernel/zerg*.h; do
+    cmp -s "$h" "$driver/${h##*/}" || cp "$h" "$driver/"
+done
+make -C "$linux" O="$obj" KCONFIG_ALLCONFIG="$PWD/kernel/defconfig" allnoconfig
+make -C "$linux" O="$obj" -j"$(nproc)" zImage > "$base/make.log" 2>&1 || { tail -30 "$base/make.log"; exit 1; }
 while read -r option; do
   case "$option" in
     *=y) grep -Fxq "$option" "$obj/.config" || { echo "Missing $option"; exit 1; } ;;
-    *=n) ! grep -Fxq "${option%=n}=y" "$obj/.config" || exit 1 ;;
+    *=n) grep -Fxq "# ${option%=n} is not set" "$obj/.config" || exit 1 ;;
   esac
-done < "$base/defconfig"
+done < kernel/defconfig
+
+# Unpack only the board assets needed at runtime.
+for pkg in raspi pi bluez fw loader; do
+    dpkg-deb -x "$base/downloads/$pkg.deb" "/tmp/$pkg"
+done
+install -m 755 /tmp/loader/usr/bin/rpiboot "$base/rpiboot"
+dt=/tmp/pi/usr/lib/modules/6.18.65+rpt-rpi-v6/dtb
 r=$(mktemp -d)
 mkdir -p "$r"/{dev,proc,sys,config,ffs,wifi,lib/firmware/brcm}
-arm-linux-gnueabi-gcc -march=armv6 -mfloat-abi=soft -Os -static -pthread -s -Wall -Wextra -Werror src/zerg.c src/wifi.c -o "$r/init"
+arm-linux-gnueabi-gcc -march=armv6 -mfloat-abi=soft -Os -static -pthread -s -Wall -Wextra -Werror src/main.c src/wifi.c -o "$r/init"
 qemu-arm -cpu arm1176 "$r/init" --test
-arm-linux-gnueabi-gcc -march=armv6 -mfloat-abi=soft -Os -static -pthread -Wall -Wextra -Werror wifi/test.c -o /tmp/wifi-test
+arm-linux-gnueabi-gcc -march=armv6 -mfloat-abi=soft -Os -static -pthread -Wall -Wextra -Werror tests/wifi.c -o /tmp/wifi-test
 qemu-arm -cpu arm1176 /tmp/wifi-test
-cp "$d"/*.hcd "$r/lib/firmware/brcm/"
-fw="$base/firmware/usr/lib/firmware/brcm"
+cp "$(find /tmp/bluez -name BCM43430A1.hcd -print -quit)" "$r/lib/firmware/brcm/"
+fw="/tmp/fw/usr/lib/firmware/brcm"
 # Use the Cypress firmware and CLM pair for the original CYW43430.
 for ext in bin clm_blob; do
     cp "$fw/../cypress/cyfmac43430-sdio.$ext" "$r/lib/firmware/brcm/brcmfmac43430-sdio.$ext"
@@ -29,13 +52,13 @@ sed -i 's/^ccode=ALL$/ccode=IT/' "$nvram"
 [[ $(grep '^ccode=' "$nvram") == ccode=IT ]]
 cp "$r/lib/firmware/brcm/brcmfmac43430-sdio.txt" "$r/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-w.txt"
 cp "$base"/regulatory.db* "$r/lib/firmware/"
-usb=$base/usb
+usb=$(mktemp -d)
 mkdir -p "$usb/overlays"
-cp "$d/boot/"*.dtb "$usb/"
-cp "$d/boot/overlays/"*.dtbo "$usb/overlays/"
-cp "$d/boot/start_cd.elf" "$usb/start.elf"
-cp "$d/boot/fixup_cd.dat" "$usb/fixup.dat"
-cp .local-tools/usr/share/rpiboot/msd/bootcode.bin "$usb/"
+cp "$dt/bcm2708-rpi-zero-w.dtb" "$usb/"
+cp "$dt/overlays/dwc2.dtbo" "$usb/overlays/"
+cp "$(find /tmp/raspi -name start_cd.elf -print -quit)" "$usb/start.elf"
+cp "$(find /tmp/raspi -name fixup_cd.dat -print -quit)" "$usb/fixup.dat"
+cp /tmp/loader/usr/share/rpiboot/msd/bootcode.bin "$usb/"
 cp "$obj/arch/arm/boot/zImage" "$usb/kernel.img"
 cat > "$usb/config.txt" <<'END'
 arm_64bit=0
@@ -55,7 +78,7 @@ sd=$(mktemp -d)
 cp -r "$usb/." "$sd/"
 cp NOTICE.txt "$sd/NOTICE.txt"
 cp LICENSE "$sd/GPL-2.txt"
-cp "$d/boot/bootcode.bin" "$sd/"
+cp "$(find /tmp/raspi -name bootcode.bin -print -quit)" "$sd/"
 img=$base/ZeroG.img
 fat=$base/boot.fat
 truncate -s 0 "$fat" "$img"
@@ -76,4 +99,6 @@ diff -qr "$sd" "$verify"
 gzip -n -6 -c "$img" > ZeroG.img.gz
 gzip -t ZeroG.img.gz
 sha256sum ZeroG.img.gz > ZeroG.img.gz.sha256
+mkdir -p "$base/boot-usb"
+cp -r "$usb/." "$base/boot-usb/"
 wc -c "$usb"/{kernel.img,init.gz} ZeroG.img.gz
