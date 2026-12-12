@@ -45,3 +45,10 @@ package goes in `.build/downloads/source.deb`. The build verifies the hash.
 The firmware package provides the original board text file. To relink
 against a modified glibc, install its ARM EABI development files in the
 build container and rebuild. See [NOTICE.txt](NOTICE.txt) for licenses.
+
+## Host compatibility
+
+Linux needs `brcmfmac`, `btusb` and `usb-storage`. ZeroG uses Broadcom's
+runtime USB ID `0a5c:0bdc` for driver matching. This ID belongs to Broadcom
+and is not assigned to ZeroG. The host may display a Broadcom product name.
+Bluetooth SCO audio is unsupported. A2DP, macOS and Windows are unverified.
