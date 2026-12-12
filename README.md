@@ -28,7 +28,8 @@ Experimental. Use a trusted host and spare cards. Linux needs `brcmfmac`,
 call your Pi a Broadcom adapter. ZeroG has no assigned USB ID.
 
 Wi-Fi defaults to Italy (`IT`). Check your local radio settings before use.
-No Bluetooth SCO audio. macOS and Windows are untested. See the release
+Headset calls and microphones (Bluetooth SCO) are unsupported. Stereo
+playback (A2DP), macOS and Windows are untested. See the release
 notes for hardware test coverage.
 
 ZeroG code is [GPL-2.0-only](LICENSE). The image includes proprietary Pi
