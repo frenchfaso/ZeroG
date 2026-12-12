@@ -6,7 +6,7 @@ Turn an original Raspberry Pi Zero W into a **2.4 GHz Wi-Fi adapter**, a
 **Bluetooth controller** and a **microSD reader/writer** for Linux.
 The Pi boots into RAM, so the very slot that got it started is up for grabs.
 
-[Releases](https://github.com/frenchfaso/ZeroG/releases) · [Build it yourself](BUILD.md)
+[SD images and checksums](https://github.com/frenchfaso/ZeroG/releases) · [Build it yourself](BUILD.md)
 
 ## Take it for a spin
 
@@ -29,7 +29,9 @@ Experimental. Use a trusted host and spare cards. Linux needs `brcmfmac`,
 call your Pi a Broadcom adapter. ZeroG has no assigned USB ID.
 
 Wi-Fi defaults to Italy (`IT`). Check local radio settings before use.
-The Cypress build has no verified WPA3 support.
+Tested on an original Zero W with Cypress 7.45.98 and a Linux host.
+WPA2 worked, including automatic reconnection after a power cycle and
+checksum-verified downloads over USB Wi-Fi. WPA3 is unverified.
 Headset calls and microphones (Bluetooth SCO) are unsupported. Stereo
 playback (A2DP), macOS and Windows are untested. See the release
 notes for hardware test coverage.
