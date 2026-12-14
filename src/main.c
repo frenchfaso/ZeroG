@@ -15,6 +15,7 @@
 #include <signal.h>
 #include <time.h>
 #include "wifi.h"
+#include "bt-stats.h"
 
 #define G "/config/usb_gadget/z"
 #define LUN G "/functions/mass_storage.sd/lun.0"
@@ -123,21 +124,109 @@ static int radio(void){
 static int command(const uint8_t *p,int n){
     return n>=3 && n==3+p[2];
 }
+static _Atomic uint32_t stats[BT_COUNTERS];
+static uint32_t now_us(void){
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return (uint32_t)t.tv_sec*1000000u+(uint32_t)t.tv_nsec/1000;
+}
+// Each timing pair has exactly one writer. Unsigned subtraction handles wrap.
+static void elapsed(unsigned slow,unsigned peak,uint32_t start){
+    uint32_t us=now_us()-start;
+    if(us>=10000)stats[slow]++;
+    if(us>stats[peak])stats[peak]=us;
+}
+static int send_radio(const uint8_t *p,int n){
+    unsigned retries=0;
+    for(;;){
+        int r=send(hci,p,n,0);
+        if(r==n)return 0;
+        if(r<0 && errno==EINTR){stats[RETRIES]++;continue;}
+        if(r<0 && (errno==EAGAIN || errno==ENOBUFS) && retries++<2){
+            stats[RETRIES]++;
+            sched_yield();
+            continue;
+        }
+        // HCI is packet oriented. Never send a partial packet's tail.
+        stats[HCI_FAILURE]++;
+        return -1;
+    }
+}
+static int usb_packet(int fd,const void *p,int n){
+    for(;;){
+        int r=write(fd,p,n);
+        if(r==n)return 0;
+        if(r<0 && errno==EINTR){stats[RETRIES]++;continue;}
+        stats[USB_FAILURE]++;
+        return -1;
+    }
+}
+
+// Keep a slow USB bulk IN transfer from delaying HCI completion events.
+// Bound memory and apply backpressure instead of dropping ACL data.
+enum { ACL_DEPTH=8, ACL_MAX=4096 };
+struct frame { int n; uint8_t data[ACL_MAX]; };
+static struct frame fifo[ACL_DEPTH];
+static unsigned head,count;
+static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed=PTHREAD_COND_INITIALIZER;
+static void queue_acl(const uint8_t *p,int n){
+    pthread_mutex_lock(&lock);
+    if(count==ACL_DEPTH)stats[QUEUE_FULL]++;
+    while(count==ACL_DEPTH)pthread_cond_wait(&changed,&lock);
+    if(atomic_load(&state)==CONFIGURED){
+        struct frame *f=&fifo[(head+count)%ACL_DEPTH];
+        f->n=n;
+        memcpy(f->data,p,n);
+        count++;
+        pthread_cond_signal(&changed);
+    }
+    pthread_mutex_unlock(&lock);
+}
+static void *bulk_in(void *arg){
+    (void)arg;
+    struct frame f;
+    for(;;){
+        pthread_mutex_lock(&lock);
+        while(!count)pthread_cond_wait(&changed,&lock);
+        f.n=fifo[head].n;
+        memcpy(f.data,fifo[head].data,f.n);
+        head=(head+1)%ACL_DEPTH;
+        count--;
+        pthread_cond_signal(&changed);
+        pthread_mutex_unlock(&lock);
+        if(!usb_packet(tx,f.data,f.n))stats[ACL_TO_USB]++;
+    }
+    return NULL;
+}
 static void *control(void *arg){
     (void)arg;
     struct usb_functionfs_event e;
     uint8_t buf[259]={1};
     for(;;){
-        if(read(ctrl,&e,sizeof e)!=sizeof e){usleep(10000);continue;}
+        int r=read(ctrl,&e,sizeof e);
+        if(r<0 && errno==EINTR)continue;
+        if(r!=sizeof e){usleep(10000);continue;}
         if(e.type==FUNCTIONFS_ENABLE)atomic_store(&state,CONFIGURED);
-        if(e.type==FUNCTIONFS_DISABLE || e.type==FUNCTIONFS_UNBIND)
+        if(e.type==FUNCTIONFS_DISABLE || e.type==FUNCTIONFS_UNBIND){
+            pthread_mutex_lock(&lock);
             atomic_store(&state,STARTING);
+            count=0;
+            pthread_cond_broadcast(&changed);
+            pthread_mutex_unlock(&lock);
+        }
         if(e.type!=FUNCTIONFS_SETUP)continue;
         struct usb_ctrlrequest q=e.u.setup;
-        if((q.bRequestType==0x20||q.bRequestType==0x21) && q.bRequest==0 &&
+        if(q.bRequestType==0xc0 && q.bRequest==BT_STATS_REQUEST &&
+           q.wValue==BT_STATS_VERSION && !q.wIndex && q.wLength==sizeof(uint32_t)*BT_COUNTERS){
+            uint32_t snapshot[BT_COUNTERS];
+            for(int i=0;i<BT_COUNTERS;i++)snapshot[i]=stats[i];
+            usb_packet(ctrl,snapshot,sizeof snapshot);
+        }else if((q.bRequestType==0x20||q.bRequestType==0x21) && q.bRequest==0 &&
            !q.wValue && !q.wIndex && q.wLength>=3 && q.wLength<=258){
             int n=read(ctrl,buf+1,q.wLength);
-            if(n==q.wLength && command(buf+1,n))(void)send(hci,buf,n+1,0);
+            if(n==q.wLength && command(buf+1,n))send_radio(buf,n+1);
+            else stats[BAD_FRAME]++;
         }else if(q.bRequestType&0x80) (void)read(ctrl,buf,0);
         else (void)write(ctrl,buf,0);
     }
@@ -148,11 +237,12 @@ static void *control(void *arg){
 static int acl_size(const uint8_t *p,int n){
     if(n<4)return 0;
     int length=4+p[2]+256*p[3];
-    return length>4096||length<n ? -1:length;
+    return length>ACL_MAX||length<n ? -1:length;
 }
 static void *receive(void *arg){
     (void)arg;
-    uint8_t b[4097+512]={2};
+    uint8_t b[1+ACL_MAX+512]={2};
+    uint32_t start=0;
     int used=0,packet=0;
     for(;;){
         if(!packet){
@@ -161,24 +251,40 @@ static void *receive(void *arg){
             packet=desc.wMaxPacketSize==512?512:64;
         }
         int n=read(rx,b+1+used,packet);
-        if(n<0){used=packet=0;usleep(20000);continue;}
+        if(n<0 && errno==EINTR){stats[RETRIES]++;continue;}
+        if(n<0){
+            if(errno!=ESHUTDOWN && errno!=ENODEV)stats[USB_FAILURE]++;
+            used=packet=0;
+            usleep(10000);
+            continue;
+        }
         if(!n)continue;
+        if(!used)start=now_us();
         used+=n;
         int expected=acl_size(b+1,used);
-        if(used==expected)send(hci,b,used+1,0);
-        if(expected<=used || n<packet)used=0;
+        if(used==expected){
+            if(!send_radio(b,used+1))stats[ACL_TO_RADIO]++;
+            elapsed(SLOW_FORWARD,MAX_FORWARD_US,start);
+            used=0;
+        }else if(expected<0 || n<packet){
+            stats[BAD_FRAME]++;
+            used=0;
+        }
     }
     return NULL;
 }
 static void *transmit(void *arg){
     (void)arg;
-    uint8_t b[4097];
+    uint8_t b[1+ACL_MAX];
     for(;;){
         int n=recv(hci,b,sizeof b,0);
-        if(n<=1){usleep(20000);continue;}
-        if(b[0]==4||b[0]==2){
-            (void)write(b[0]==4?evt:tx,b+1,n-1);
-        }
+        if(n<0 && errno==EINTR){stats[RETRIES]++;continue;}
+        if(n<=1){stats[HCI_FAILURE]++;usleep(10000);continue;}
+        if(b[0]==4){
+            uint32_t start=now_us();
+            if(!usb_packet(evt,b+1,n-1))stats[EVENTS_TO_USB]++;
+            elapsed(SLOW_EVENT,MAX_EVENT_US,start);
+        }else if(b[0]==2)queue_acl(b+1,n-1);
     }
     return NULL;
 }
@@ -342,9 +448,11 @@ int main(int argc,char **argv){
     if(!wlan)check(wifi_start(),"WLAN threads");
     if(bt){
         pthread_t t;
+        check(-pthread_create(&t,NULL,bulk_in,NULL),"ACL IN");
         check(-pthread_create(&t,NULL,receive,NULL),"ACL RX");
         check(-pthread_create(&t,NULL,transmit,NULL),"HCI TX");
         check(-pthread_create(&t,NULL,control,NULL),"HCI control");
     }else atomic_store(&state,STORAGE_ONLY);
     cards();
+    return 0;
 }

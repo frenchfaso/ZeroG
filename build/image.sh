@@ -21,6 +21,7 @@ for pkg in raspi pi bluez fw loader; do
     dpkg-deb -x "$base/downloads/$pkg.deb" "/tmp/$pkg"
 done
 install -m 755 /tmp/loader/usr/bin/rpiboot "$base/rpiboot"
+gcc -O2 -Wall -Wextra -Werror tests/stats.c -o "$base/zerog-stats"
 dt=/tmp/pi/usr/lib/modules/6.18.65+rpt-rpi-v6/dtb
 r=/tmp/root
 mkdir -p "$r"/{dev,proc,sys,config,ffs,wifi,lib/firmware/brcm}

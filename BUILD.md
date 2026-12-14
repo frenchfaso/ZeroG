@@ -23,6 +23,19 @@ To test in RAM, connect one Zero W without a card and run `./boot.sh`
 after building. Your account needs USB access for rpiboot. Check the real
 hardware with `lsusb -t`, `nmcli device`, `bluetoothctl list` and `lsblk`.
 
+## Bluetooth diagnostics
+
+Find ZeroG's bus and device numbers with `lsusb -d 0a5c:0bdc`. For example,
+for bus 003 and device 012, run `.build/zerog-stats /dev/bus/usb/003/012`.
+Linux requires read/write access to the USB node for control requests.
+The helper checks the product name and reads counters without detaching
+drivers or recording audio. Totals and maxima reset on power loss.
+
+Compare two readings during playback. Forward time runs from the first
+USB packet read to the HCI send returning. Event time covers the USB
+interrupt write. Neither includes radio or earbud buffering. A full
+eight-frame queue means the receiver had to wait for USB bulk IN space.
+
 ## Where things live
 
 - `src/` runs as PID 1. It controls the LED, Bluetooth HCI, removable storage
